@@ -19,7 +19,7 @@ header { display: flex; justify-content: space-between; align-items: center; gap
 .brand { font-size: 1.35rem; letter-spacing: -.05em; font-weight: 750; color: var(--ink); text-decoration: none; }
 .brand span { color: var(--accent); }
 .theme { font-size: .82rem; }
-.intro { margin: 2rem 0 1.15rem; }
+#actions { margin-top: 1rem; }
 h1 { margin: 0; letter-spacing: -.045em; font-size: clamp(2.1rem, 6vw, 3.8rem); line-height: 1.08; }
 p { margin: .55rem 0; }
 #subtitle, .privacy, .footer, #duration, .placeholder, #notice { color: var(--muted); }

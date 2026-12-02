@@ -2,24 +2,26 @@
 
 LiveScript displays English speech as provisional text and replaces it with final transcript segments as OpenAI completes each turn. The speaker can share an expiring, revocable invitation so viewers receive live text without microphone access.
 
-## Run locally
+## Run in VS Code
 
-Install Node 24, Go 1.26.11, and npm. From this directory:
+1. Install Node.js 24 (including npm) and Go 1.26.11. Open the LiveScript folder containing `package.json` in VS Code.
+2. In the VS Code Explorer, copy `.env.example` to a new file named `.env` in the same folder. Set `LIVESCRIPT_OWNER_PASSWORD` to a password you choose and `OPENAI_API_KEY` to your OpenAI project key. Keep this file private.
+3. Choose **Terminal → New Terminal** and run:
 
-```sh
-npm ci
-npm run build
-go build -o livescript .
-./livescript
-```
+   ```sh
+   npm ci
+   npm start
+   ```
 
-Open `http://127.0.0.1:8080`. Set `LIVESCRIPT_OWNER_PASSWORD` and `OPENAI_API_KEY` securely in the server process environment to enable live recording. Use a strong random owner password and an isolated OpenAI project key. The server serves the interface with no credentials and reports an unavailable live integration via `/readyz`. Set `LIVESCRIPT_ORIGIN` to the exact HTTPS origin in production. See [.env.example](.env.example) for settings. The executable reads the process environment directly.
-
-To use Vite hot reload, run the Go service first, set `LIVESCRIPT_ORIGIN=http://localhost:5173`, and run `npm run dev`. Use the Vite origin consistently for speaker and viewers. When the Go server uses a different port, set `LIVESCRIPT_BACKEND_URL` for Vite to the corresponding loopback URL.
+4. Open **http://127.0.0.1:8080** in your browser. Keep the terminal running. Press Ctrl+C to stop the app.
 
 ## Use
 
-Confirm participant consent, choose a microphone or a browser-supported shared tab with audio, and select **Start transcription**. Open a private session first if viewers need to follow along. The recording indicator shows the live state. Stop releases the source tracks and closes the peer connection. Copy or download the transcript to retain it. To remove existing viewers and invalidate old links, select **Revoke invitations**.
+Select **Create session** and sign in with your owner password. Select **Copy invitation**. Confirm that everyone agrees, select **Start microphone**, allow microphone access, and speak. Live transcription uses your OpenAI project.
+
+Open the invitation in a second tab to test viewing, or select **Join session** and paste the full link. Either participant can select **Transcript window** to open a live text-only window. Keep its original tab open. Select **Stop** to end recording and sharing.
+
+A loopback invitation works on your own computer. To invite someone on another device, serve the app at a reachable HTTPS address and set `LIVESCRIPT_ORIGIN` to that exact origin. Open that address before creating the invitation. See [Deployment](docs/DEPLOYMENT.md).
 
 Audio goes from the speaker's browser to OpenAI under its [API data policies](https://openai.com/enterprise-privacy/). The server handles text and access controls. Shared text stays in memory until the room ends or expires. Each viewer has access to the transcript and can copy it. Treat the invitation as a password.
 

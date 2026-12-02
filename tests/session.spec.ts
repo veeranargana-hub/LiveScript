@@ -37,7 +37,7 @@ test('speaker consent, private viewing, final correction, pause and microphone r
       headers: { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization,content-type' }
     }));
     await page.goto('/');
-    await page.getByRole('button', { name: 'Create private session' }).click();
+    await page.getByRole('button', { name: 'Create session' }).click();
     await page.getByLabel('Owner password').fill('local-e2e-only');
     await page.getByRole('button', { name: 'Sign in' }).click();
     await page.getByRole('button', { name: 'Copy invitation' }).click();
@@ -46,12 +46,12 @@ test('speaker consent, private viewing, final correction, pause and microphone r
     const watch = await viewer.newPage();
     await watch.goto(invitation);
     await expect(watch.getByText('Live', { exact: true })).toBeVisible();
-    await expect(watch.getByRole('button', { name: 'Start transcription' })).toHaveCount(0);
+    await expect(watch.getByRole('button', { name: 'Start microphone' })).toHaveCount(0);
 
-    await page.getByRole('button', { name: 'Start transcription' }).click();
+    await page.getByRole('button', { name: 'Start microphone' }).click();
     await expect(page.getByText('Confirm everyone has agreed before starting.')).toBeVisible();
     await page.getByLabel('Everyone being recorded has agreed.').check();
-    await page.getByRole('button', { name: 'Start transcription' }).click();
+    await page.getByRole('button', { name: 'Start microphone' }).click();
     await expect(page.getByText('Live · recording')).toBeVisible();
     await page.evaluate(() => {
       const channel = (window as Window & { testChannel: EventTarget }).testChannel;
@@ -60,6 +60,10 @@ test('speaker consent, private viewing, final correction, pause and microphone r
       }) }));
     });
     await expect(watch.getByText('Cube lay')).toHaveClass('provisional');
+    const opened = watch.waitForEvent('popup');
+    await watch.getByRole('button', { name: 'Transcript window' }).click();
+    const popup = await opened;
+    await expect(popup.locator('body')).toHaveText('Cube lay');
     await page.evaluate(() => {
       const channel = (window as Window & { testChannel: EventTarget }).testChannel;
       channel.dispatchEvent(new MessageEvent('message', { data: JSON.stringify({
@@ -67,6 +71,7 @@ test('speaker consent, private viewing, final correction, pause and microphone r
       }) }));
     });
     await expect(watch.getByText('Kubelet')).toBeVisible();
+    await expect(popup.locator('body')).toHaveText('Kubelet');
     await expect(watch.getByText('Cube lay')).toHaveCount(0);
     await page.getByRole('button', { name: 'Pause', exact: true }).click();
     await expect(page.getByText('Paused', { exact: true })).toBeVisible();

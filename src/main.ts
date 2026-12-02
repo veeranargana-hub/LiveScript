@@ -11,8 +11,25 @@ const status = (value: string, active = false) => {
 };
 const notice = (value: string) => { get('notice').textContent = value; };
 const text = () => transcript.ordered().map(item => item.text).filter(Boolean).join('\n\n');
+let popout: Window | null = null;
+function updatePopout() {
+  if (!popout || popout.closed) return;
+  const body = popout.document.body;
+  body.textContent = text() || 'Waiting for transcript…';
+  if (input('follow').checked) popout.scrollTo(0, body.scrollHeight);
+}
+button('popout').onclick = () => {
+  if (popout && !popout.closed) { popout.focus(); return; }
+  popout = window.open('', '_blank', 'popup,width=600,height=320');
+  if (!popout) { notice('Allow pop-ups to open the transcript window.'); return; }
+  popout.document.title = 'Transcript · LiveScript';
+  popout.document.body.style.cssText = 'font: 22px/1.5 system-ui; padding: 1rem; white-space: pre-wrap; overflow-wrap: anywhere; color-scheme: light dark; background: Canvas; color: CanvasText';
+  updatePopout();
+};
+window.addEventListener('pagehide', () => popout?.close());
 let drawing = false;
 function draw() {
+  updatePopout();
   if (drawing) return;
   drawing = true;
   requestAnimationFrame(() => {
@@ -80,6 +97,10 @@ let expiryTimer = 0;
 const roomPath = (value: Room) => '/sessions/' + value.id;
 const errorText = (error: unknown) => error instanceof Error ? error.message : 'Something went wrong.';
 function refresh() {
+  get('actions').hidden = shared;
+  get('recording-controls').hidden = !shared;
+  get('sheet').hidden = !shared && !invite && !transcript.ordered().length;
+  button('start').hidden = !!run;
   button('start').disabled = !!run || busy;
   button('private').disabled = !!room || busy;
   get('sharing').hidden = !shared;
@@ -285,8 +306,7 @@ function view(id: string, invite: string) {
   get('speaker').hidden = true;
   get('download').hidden = true;
   get('clear').hidden = true;
-  get('title').textContent = 'Shared transcript';
-  get('subtitle').textContent = 'Follow this private session as the speaker talks.';
+  document.title = 'Shared transcript · LiveScript';
   let sequence = -1;
   let attempts = 0;
   const connect = () => {
@@ -371,20 +391,13 @@ if (id && invite) {
       if (action) await action();
     });
   };
-  button('start').onclick = () => withFeedback(async () => {
-    try {
-      await start();
-    } catch (error) {
-      if (!(error instanceof RequestError) || error.status !== 401) throw error;
-      await ownerAction(async () => {
-        await ensureRoom();
-        notice('Signed in. Select Start transcription to begin.');
-      });
-    }
-  });
+  button('start').onclick = () => withFeedback(start);
   button('private').onclick = () => withFeedback(() => ownerAction(async () => {
     await ensureRoom();
     shared = true;
+    transcript.reset();
+    draw();
+    get('join-panel').hidden = true;
     get('viewers').textContent = '0 viewers';
     refresh();
   }));
