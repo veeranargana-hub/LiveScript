@@ -1,0 +1,7 @@
+# Performance
+
+Run `go test -race -run TestPrivateSession -v` after building the frontend. The test drives one HTTP transcript replacement through the Go server to 50 authorized loopback WebSocket clients and verifies each final payload. The measured interval includes the POST request and sequential reads of all 50 frames. It does not measure internet latency or speech recognition.
+
+For live evaluation, measure from annotated audio onset to the first nonempty delta, and use matching transcript item IDs to measure speaker-to-viewer delivery separately. Record p50 and p95 with network and browser conditions. Evaluate word error rate with a consented, versioned reference corpus including clean speech, technical terms and noise. Divide the sum of word substitutions, insertions and deletions by reference word count, using consistent normalization. Run `go run ./cmd/wer reference.txt hypothesis.txt` to score lowercased words with punctuation removed and straight apostrophes retained. Track corrections and dropped final items in the separate hour-long test. Agree to a test budget before using OpenAI.
+
+The initial local run recorded about 3 ms for the 50-client loopback check. Vite reported about 7.4 kB gzip for the production HTML, CSS and JavaScript. The idle Go process used about 8.6 MiB of resident memory during a short loopback sample. Live latency, recognition accuracy, sustained CPU usage and hour-long recording endurance still need measurement.

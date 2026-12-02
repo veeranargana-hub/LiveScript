@@ -1,0 +1,13 @@
+services:
+  livescript:
+    build: .
+    environment:
+      LIVESCRIPT_ORIGIN: ${LIVESCRIPT_ORIGIN:?Set the public HTTPS origin}
+      LIVESCRIPT_OWNER_PASSWORD: ${LIVESCRIPT_OWNER_PASSWORD:?Set the owner password}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:?Set the OpenAI API key}
+    ports:
+      - "127.0.0.1:8080:8080"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped

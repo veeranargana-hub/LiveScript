@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>LiveScript</title>
+  <link rel="stylesheet" href="/src/style.css">
+</head>
+<body>
+  <main>
+    <header>
+      <a class="brand" href="/">LiveScript<span>.</span></a>
+      <label class="theme">Appearance
+        <select id="theme"><option value="">System</option><option>Light</option><option>Dark</option></select>
+      </label>
+    </header>
+    <section class="intro">
+      <h1 id="title">Live transcription</h1>
+      <p id="subtitle">Turn spoken English into text as you speak.</p>
+    </section>
+    <section id="join-panel" hidden>
+      <form id="join-form">
+        <label for="join-link">Private invitation link</label>
+        <div class="row"><input id="join-link" type="url" required><button>Join session</button></div>
+      </form>
+    </section>
+    <section id="speaker">
+      <div id="actions" class="row">
+        <button id="start" class="primary">Start transcription</button>
+        <button id="private">Create private session</button>
+        <button id="join" aria-expanded="false">Join session</button>
+      </div>
+      <form id="login" hidden>
+        <label for="password">Owner password</label>
+        <div class="row"><input id="password" type="password" autocomplete="current-password" required><button>Sign in</button></div>
+      </form>
+      <details>
+        <summary>Transcription settings</summary>
+        <div class="settings">
+          <label>Microphone<select id="microphone"><option value="">System default</option></select></label>
+          <label>Vocabulary<input id="keywords" placeholder="Kubernetes, WebRTC, QEMU" maxlength="800"></label>
+          <label><input id="tab-audio" type="checkbox"> Use shared tab audio</label>
+        </div>
+      </details>
+      <p class="privacy"><label><input type="checkbox" id="consent"> Everyone being recorded has agreed.</label> Audio is sent directly to OpenAI under its API data policies. Shared transcripts are kept in server memory for up to one hour. Select Stop to release the audio source.</p>
+      <div id="sharing" class="row" hidden>
+        <button id="invite">Copy invitation</button>
+        <button id="revoke">Revoke invitations</button>
+        <button id="end">End private session</button>
+        <span id="viewers"></span>
+      </div>
+    </section>
+    <section class="sheet" aria-label="Transcript workspace">
+      <div class="toolbar">
+        <div class="row"><span id="indicator" aria-hidden="true"></span><span id="status" role="status">Ready</span><time id="duration" hidden>00:00</time></div>
+        <div class="row">
+          <button id="pause" hidden>Pause</button>
+          <button id="stop" hidden>Stop</button>
+          <button id="copy">Copy</button>
+          <button id="download">Download</button>
+          <button id="clear">Clear</button>
+        </div>
+      </div>
+      <div id="transcript" tabindex="0" role="region" aria-label="Transcript" aria-live="off"><p class="placeholder">Your transcript will appear here.</p></div>
+      <div class="footer row">
+        <label><input type="checkbox" id="follow" checked> Auto-scroll</label>
+        <label>Text size <input id="size" type="range" min="16" max="40" value="22"></label>
+      </div>
+    </section>
+    <p id="notice" role="status"></p>
+  </main>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>

@@ -1,0 +1,7 @@
+node_modules/
+dist/
+web/dist/
+.env
+/livescript
+playwright-report/
+test-results/
