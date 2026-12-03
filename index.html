@@ -26,16 +26,14 @@
         <button id="private" class="primary">Create session</button>
         <button id="join" aria-expanded="false">Join session</button>
       </div>
-      <form id="login" hidden>
-        <label for="password">Owner password</label>
-        <div class="row"><input id="password" type="password" autocomplete="current-password" required><button>Sign in</button></div>
-      </form>
       <section id="recording-controls" hidden>
       <details>
         <summary>Transcription settings</summary>
         <div class="settings">
           <label>Microphone<select id="microphone"><option value="">System default</option></select></label>
           <label>Vocabulary<input id="keywords" placeholder="Kubernetes, WebRTC, QEMU" maxlength="800"></label>
+          <label><input id="auto-correct" type="checkbox"> Automatically correct English transcription</label>
+          <label>Split transcript after silence<select id="silence-delay"><option value="2">2 seconds</option><option value="5">5 seconds</option><option value="10" selected>10 seconds</option></select></label>
           <label><input id="tab-audio" type="checkbox"> Use shared tab audio</label>
         </div>
       </details>

@@ -10,7 +10,17 @@ const status = (value: string, active = false) => {
   get('indicator').toggleAttribute('data-active', active);
 };
 const notice = (value: string) => { get('notice').textContent = value; };
-const text = () => transcript.ordered().map(item => item.text).filter(Boolean).join('\n\n');
+function formattedItems() {
+  let previous: number | undefined;
+  return transcript.ordered().filter(item => item.text.trim()).map(item => {
+    const paragraph = item.paragraph ?? 0;
+    const words = item.text.trim().replace(/\s+/g, ' ');
+    const separator = previous === undefined ? '' : previous !== paragraph ? '\n\n' : /^[,.;:!?]/.test(words) ? '' : ' ';
+    previous = paragraph;
+    return { item, content: separator + words };
+  });
+}
+const text = () => formattedItems().map(part => part.content).join('');
 let popout: Window | null = null;
 function updatePopout() {
   if (!popout || popout.closed) return;
@@ -23,7 +33,7 @@ button('popout').onclick = () => {
   popout = window.open('', '_blank', 'popup,width=600,height=320');
   if (!popout) { notice('Allow pop-ups to open the transcript window.'); return; }
   popout.document.title = 'Transcript · LiveScript';
-  popout.document.body.style.cssText = 'font: 22px/1.5 system-ui; padding: 1rem; white-space: pre-wrap; overflow-wrap: anywhere; color-scheme: light dark; background: Canvas; color: CanvasText';
+  popout.document.body.style.cssText = 'font: 18px/1.5 system-ui; padding: 1rem; white-space: pre-wrap; overflow-wrap: anywhere; color-scheme: light dark; background: Canvas; color: CanvasText';
   updatePopout();
 };
 window.addEventListener('pagehide', () => popout?.close());
@@ -34,11 +44,11 @@ function draw() {
   drawing = true;
   requestAnimationFrame(() => {
     drawing = false;
-    const items = transcript.ordered().filter(item => item.text);
-    area.replaceChildren(...items.map(item => {
-      const row = document.createElement('p');
+    const items = formattedItems();
+    area.replaceChildren(...items.map(({ item, content }) => {
+      const row = document.createElement('span');
       row.className = item.final ? '' : 'provisional';
-      row.textContent = item.text;
+      row.textContent = content;
       return row;
     }));
     if (!items.length) {
@@ -80,17 +90,20 @@ interface Run {
   samples: Float32Array<ArrayBuffer>;
   started: number;
   lastVoice: number;
+  silenceDelay: number;
+  paragraph: number;
+  committedParagraphs: number[];
   speech: number;
   pending: number;
   paused: boolean;
   closing: boolean;
+  correctionQueue: Promise<void>;
   timer?: number;
 }
 let room: Room | undefined;
 let run: Run | undefined;
 let shared = false;
 let busy = false;
-let loginAction: (() => Promise<void>) | undefined;
 const queued = new Map<string, Segment>();
 let delivery: Promise<void> | undefined;
 let expiryTimer = 0;
@@ -111,16 +124,6 @@ function refresh() {
 function withFeedback(action: () => Promise<void>) {
   notice('');
   void action().catch(error => notice(errorText(error)));
-}
-async function ownerAction(action: () => Promise<void>) {
-  try {
-    await action();
-  } catch (error) {
-    if (!(error instanceof RequestError) || error.status !== 401) throw error;
-    loginAction = action;
-    get('login').hidden = false;
-    input('password').focus();
-  }
 }
 async function ensureRoom() {
   if (!room) {
@@ -164,6 +167,7 @@ function commit(current: Run) {
   if (current.channel.readyState !== 'open' || current.speech < 120) return;
   current.channel.send(JSON.stringify({ type: 'input_audio_buffer.commit' }));
   current.speech = 0;
+  current.committedParagraphs.push(current.paragraph);
   current.pending++;
 }
 function tick(current: Run) {
@@ -174,12 +178,27 @@ function tick(current: Run) {
   let energy = 0;
   for (const sample of current.samples) energy += sample * sample;
   if (Math.sqrt(energy / current.samples.length) >= .012) {
-    current.lastVoice = performance.now();
+    const now = performance.now();
+    if (current.lastVoice && now - current.lastVoice >= current.silenceDelay) current.paragraph++;
+    current.lastVoice = now;
     current.speech += 40;
   } else if (performance.now() - current.lastVoice >= 650) {
     commit(current);
   }
   if (current.speech >= 15000) commit(current);
+}
+function englishText(value: string) {
+  const letters = [...value].filter(char => /\p{L}/u.test(char));
+  return !letters.length || letters.filter(char => /\p{Script=Latin}/u.test(char)).length / letters.length >= 0.8;
+}
+async function correctEnglish(current: Run, item: Segment) {
+  if (current.closing || !input('auto-correct').checked || !item.final) return;
+  const result = await api<{ text: string }>(roomPath(current.room) + '/correct', 'POST', { text: item.text });
+  if (!input('auto-correct').checked || current.closing || !result.text.trim() || !englishText(result.text)) return;
+  const correction: Segment = { ...item, text: result.text.trim(), revision: item.revision + 1, final: true };
+  transcript.accept(correction);
+  draw();
+  if (shared) queued.set(item.id, correction);
 }
 function receive(current: Run, data: string) {
   let message: ProviderEvent;
@@ -193,10 +212,16 @@ function receive(current: Run, data: string) {
     'conversation.item.input_audio_transcription.failed'].includes(message.type)) {
     current.pending = Math.max(0, current.pending - 1);
   }
-  const item = transcript.provider(message);
+  const committed = message.type === 'input_audio_buffer.committed';
+  const paragraph = committed ? current.committedParagraphs.shift() : undefined;
+  const item = transcript.provider(message, paragraph ?? current.paragraph, committed);
   if (!item) return;
+  if (message.type === 'conversation.item.input_audio_transcription.completed' && !englishText(item.text)) return;
   draw();
   if (shared) queued.set(item.id, item);
+  if (input('auto-correct').checked && item.final) {
+    current.correctionQueue = current.correctionQueue.then(() => correctEnglish(current, item)).catch(error => notice('English correction failed. ' + errorText(error)));
+  }
 }
 async function finish(label: string) {
   const current = run;
@@ -213,6 +238,7 @@ async function finish(label: string) {
   await current.audio.close();
   if (shared) {
     await delivery;
+    await current.correctionQueue;
     flush(current);
     await delivery;
   }
@@ -255,7 +281,9 @@ async function start() {
     const channel = peer.createDataChannel('oai-events');
     const current: Run = { room: currentRoom, stream, peer, channel, audio, analyser,
       samples: new Float32Array(analyser.fftSize), started: Date.now(), lastVoice: 0,
-      speech: 0, pending: 0, paused: false, closing: false };
+      speech: 0, pending: 0, paused: false, closing: false, correctionQueue: Promise.resolve(),
+      paragraph: 0, committedParagraphs: [],
+      silenceDelay: Number(get<HTMLSelectElement>('silence-delay').value) * 1000 };
     channel.onmessage = event => receive(current, event.data);
     const offer = await peer.createOffer();
     await peer.setLocalDescription(offer);
@@ -285,7 +313,7 @@ async function start() {
     peer?.close();
     await audio?.close();
     status('Ready');
-    if (room && !(error instanceof RequestError && error.status === 401)) {
+    if (room) {
       await disconnectRoom().catch(() => {});
     }
     throw error;
@@ -379,20 +407,8 @@ if (id && invite) {
       location.reload();
     } catch { notice('Enter a LiveScript invitation from this server.'); }
   };
-  get<HTMLFormElement>('login').onsubmit = event => {
-    event.preventDefault();
-    const password = input('password').value;
-    input('password').value = '';
-    withFeedback(async () => {
-      await api('/login', 'POST', { password });
-      get('login').hidden = true;
-      const action = loginAction;
-      loginAction = undefined;
-      if (action) await action();
-    });
-  };
   button('start').onclick = () => withFeedback(start);
-  button('private').onclick = () => withFeedback(() => ownerAction(async () => {
+  button('private').onclick = () => withFeedback(async () => {
     await ensureRoom();
     shared = true;
     transcript.reset();
@@ -400,7 +416,7 @@ if (id && invite) {
     get('join-panel').hidden = true;
     get('viewers').textContent = '0 viewers';
     refresh();
-  }));
+  });
   button('pause').onclick = () => {
     if (!run || run.closing) return;
     if (!run.paused) commit(run);
@@ -410,6 +426,7 @@ if (id && invite) {
     status(run.paused ? 'Paused' : 'Live · recording', !run.paused);
   };
   button('stop').onclick = () => withFeedback(() => finish('Stopped'));
+  input('auto-correct').onchange = () => { if (!input('auto-correct').checked) run?.correctionQueue.catch(() => {}); };
   button('end').onclick = () => withFeedback(async () => {
     if (run) await finish('Session ended');
     else await disconnectRoom();

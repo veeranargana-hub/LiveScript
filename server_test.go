@@ -81,7 +81,6 @@ func setup(t testing.TB) (*fixture, string, string) {
 	t.Helper()
 	s := newServer()
 	s.origin = ""
-	s.password = "integration-test"
 	s.key = "mock-key"
 	s.client.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		var body struct {
@@ -90,8 +89,8 @@ func setup(t testing.TB) (*fixture, string, string) {
 				Audio struct {
 					Input struct {
 						Transcription struct {
-							Model, Language string
-							Keywords        []string
+							Model, Language, Delay string
+							Keywords               []string
 						}
 					}
 				}
@@ -101,7 +100,7 @@ func setup(t testing.TB) (*fixture, string, string) {
 			t.Error(err)
 		}
 		config := body.Session.Audio.Input.Transcription
-		if body.Session.Type != "transcription" || config.Model != "gpt-live-transcribe" || config.Language != "en" || len(config.Keywords) != 1 ||
+		if body.Session.Type != "transcription" || config.Model != "gpt-live-transcribe" || config.Language != "en" || config.Delay != "low" || len(config.Keywords) != 1 ||
 			r.URL.String() != "https://api.openai.com/v1/realtime/client_secrets" || r.Header.Get("Authorization") != "Bearer mock-key" {
 			t.Error("unexpected provider request")
 		}
@@ -110,15 +109,27 @@ func setup(t testing.TB) (*fixture, string, string) {
 	testServer := httptest.NewServer(s.handler())
 	t.Cleanup(testServer.Close)
 	f := &fixture{t: t, http: testServer}
-	f.request("POST", "/api/sessions", "", 401, nil)
-	f.request("POST", "/api/login", `{"password":"integration-test"}`, 204, nil)
 	var room struct{ ID, Invite string }
 	f.request("POST", "/api/sessions", "", 201, &room)
 	return f, "/api/sessions/" + room.ID, room.Invite
 }
 
+func TestEnglishOnlyTranscript(t *testing.T) {
+	for _, test := range []struct {
+		text string
+		want bool
+	}{{"Hello there", true}, {"こんにちは", false}, {"hello привет", false}} {
+		if got := englishText(test.text); got != test.want {
+			t.Fatalf("englishText(%q) = %v", test.text, got)
+		}
+	}
+}
+
 func TestPrivateSession(t *testing.T) {
 	f, path, invite := setup(t)
+	otherBrowser := &fixture{t: t, http: f.http}
+	otherBrowser.request("POST", path+"/status", "", 404, nil)
+	otherBrowser.request("DELETE", path, "", 404, nil)
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	defer cancel()
 	var token map[string]string

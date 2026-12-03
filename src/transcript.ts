@@ -1,6 +1,7 @@
 export interface Segment {
   id: string;
   after?: string;
+  paragraph?: number;
   text: string;
   revision: number;
   final: boolean;
@@ -12,6 +13,8 @@ export interface ProviderEvent {
   previous_item_id?: string | null;
   delta?: string;
   transcript?: string;
+  language?: string;
+  languages?: Array<{ code: string }>;
 }
 
 export class Transcript {
@@ -28,11 +31,14 @@ export class Transcript {
     this.segments.set(item.id, item);
   }
 
-  provider(event: ProviderEvent): Segment | undefined {
+  provider(event: ProviderEvent, paragraph?: number, committed = false): Segment | undefined {
     if (!event.item_id) return;
+    const language = event.language ?? event.languages?.[0]?.code;
+    if (language && language.toLowerCase() !== 'en' && !language.toLowerCase().startsWith('en-')) return;
     const previous = this.segments.get(event.item_id);
     const item = previous ?? { id: event.item_id, text: '', revision: 0, final: false };
     const next = { ...item, revision: item.revision + 1 };
+    if (paragraph !== undefined && (committed || next.paragraph === undefined)) next.paragraph = paragraph;
     switch (event.type) {
       case 'input_audio_buffer.committed':
         next.after = event.previous_item_id ?? undefined;

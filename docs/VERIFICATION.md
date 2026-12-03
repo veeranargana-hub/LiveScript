@@ -11,6 +11,6 @@
 | npm audit | No findings |
 | Go vulnerability database | Blocked by the Cloud proxy before advisory retrieval |
 
-The embedded build serves its page and responds to `/healthz` without provider configuration. With the owner password and provider key absent, `/readyz` returns 503 as expected. Provider acceptance of the session options, WebRTC audio delivery, recognition accuracy and an hour-long run remain pending. The tests use zero OpenAI API credit.
+The embedded build serves its page and responds to `/healthz` without provider configuration. With the provider key absent, `/readyz` returns 503 as expected. Provider acceptance of the session options, WebRTC audio delivery, recognition accuracy and an hour-long run remain pending. The tests use zero OpenAI API credit.
 
 Review the Cloud configuration draft before running a new environment from it. A paid integration run needs secure credentials and a user-approved test budget. GitHub publication and production deployment each have a separate approval gate.

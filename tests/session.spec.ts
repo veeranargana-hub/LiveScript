@@ -38,8 +38,6 @@ test('speaker consent, private viewing, final correction, pause and microphone r
     }));
     await page.goto('/');
     await page.getByRole('button', { name: 'Create session' }).click();
-    await page.getByLabel('Owner password').fill('local-e2e-only');
-    await page.getByRole('button', { name: 'Sign in' }).click();
     await page.getByRole('button', { name: 'Copy invitation' }).click();
     await expect(page.getByText('Private invitation copied.')).toBeVisible();
     const invitation = await page.evaluate(() => navigator.clipboard.readText());

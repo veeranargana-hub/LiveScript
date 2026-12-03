@@ -5,7 +5,7 @@ LiveScript displays English speech as provisional text and replaces it with fina
 ## Run in VS Code
 
 1. Install Node.js 24 (including npm) and Go 1.26.11. Open the LiveScript folder containing `package.json` in VS Code.
-2. In the VS Code Explorer, copy `.env.example` to a new file named `.env` in the same folder. Set `LIVESCRIPT_OWNER_PASSWORD` to a password you choose and `OPENAI_API_KEY` to your OpenAI project key. Keep this file private.
+2. In the VS Code Explorer, copy `.env.example` to a new file named `.env` in the same folder. Set `OPENAI_API_KEY` to your OpenAI project key to enable live transcription. Keep this file private.
 3. Choose **Terminal → New Terminal** and run:
 
    ```sh
@@ -17,7 +17,7 @@ LiveScript displays English speech as provisional text and replaces it with fina
 
 ## Use
 
-Select **Create session** and sign in with your owner password. Select **Copy invitation**. Confirm that everyone agrees, select **Start microphone**, allow microphone access, and speak. Live transcription uses your OpenAI project.
+Select **Create session**. Select **Copy invitation**. Confirm that everyone agrees, select **Start microphone**, allow microphone access, and speak. Live transcription uses your OpenAI project.
 
 Open the invitation in a second tab to test viewing, or select **Join session** and paste the full link. Either participant can select **Transcript window** to open a live text-only window. Keep its original tab open. Select **Stop** to end recording and sharing.
 

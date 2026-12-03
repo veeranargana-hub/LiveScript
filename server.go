@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/coder/websocket"
@@ -26,11 +27,12 @@ import (
 const maxItems = 256
 
 type item struct {
-	ID       string `json:"id"`
-	After    string `json:"after,omitempty"`
-	Text     string `json:"text"`
-	Revision int    `json:"revision"`
-	Final    bool   `json:"final"`
+	Paragraph int    `json:"paragraph,omitempty"`
+	ID        string `json:"id"`
+	After     string `json:"after,omitempty"`
+	Text      string `json:"text"`
+	Revision  int    `json:"revision"`
+	Final     bool   `json:"final"`
 }
 
 type event struct {
@@ -60,13 +62,12 @@ type server struct {
 	limits     limits
 	handshakes chan struct{}
 
-	mu                    sync.Mutex
-	rooms                 map[string]*room
-	logins                map[string]time.Time
-	failures              []time.Time
-	issued                []time.Time
-	password, key, origin string
-	client                *http.Client
+	mu            sync.Mutex
+	rooms         map[string]*room
+	issued        []time.Time
+	key, origin   string
+	correctionKey string
+	client        *http.Client
 }
 
 func secret() string {
@@ -114,19 +115,18 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { reply(w, 200, map[string]bool{"ok": true}) })
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
 		status := 200
-		if s.key == "" || s.password == "" {
+		if s.key == "" {
 			status = 503
 		}
 		reply(w, status, map[string]bool{"ready": status == 200})
 	})
-	mux.HandleFunc("POST /api/login", s.login)
-	mux.HandleFunc("POST /api/logout", s.logout)
 	mux.HandleFunc("POST /api/sessions", s.create)
 	mux.HandleFunc("POST /api/sessions/{id}/invite", s.rotate)
 	mux.HandleFunc("POST /api/sessions/{id}/status", s.count)
 	mux.HandleFunc("DELETE /api/sessions/{id}", s.end)
 	mux.HandleFunc("POST /api/sessions/{id}/transcript", s.transcript)
 	mux.HandleFunc("POST /api/sessions/{id}/openai-token", s.token)
+	mux.HandleFunc("POST /api/sessions/{id}/correct", s.correct)
 	mux.HandleFunc("GET /api/sessions/{id}/ws", s.watch)
 	mux.Handle("/", assets())
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -152,60 +152,12 @@ func since(times []time.Time, cutoff time.Time) []time.Time {
 	return times
 }
 
-func (s *server) login(w http.ResponseWriter, r *http.Request) {
-	var body struct{ Password string }
-	if !read(w, r, &body) {
-		return
+func (s *server) ownerCookie(r *http.Request, id, value string, maxAge int) *http.Cookie {
+	return &http.Cookie{
+		Name: "livescript_owner", Value: value, Path: "/api/sessions/" + id,
+		HttpOnly: true, SameSite: http.SameSiteStrictMode,
+		Secure: r.TLS != nil || strings.HasPrefix(s.origin, "https://"), MaxAge: maxAge,
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	now := time.Now()
-	s.failures = since(s.failures, now.Add(-time.Minute))
-	if len(s.failures) >= 10 {
-		reject(w, 429, "Too many login attempts")
-		return
-	}
-	if s.password == "" || subtle.ConstantTimeCompare([]byte(body.Password), []byte(s.password)) != 1 {
-		s.failures = append(s.failures, now)
-		reject(w, 401, "Invalid owner password")
-		return
-	}
-	s.prune(now)
-	if len(s.logins) >= 32 {
-		reject(w, 429, "Too many owner logins")
-		return
-	}
-	id := secret()
-	s.logins[id] = now.Add(8 * time.Hour)
-	http.SetCookie(w, s.cookie(id, 28800))
-	w.WriteHeader(204)
-}
-
-func (s *server) cookie(value string, age int) *http.Cookie {
-	return &http.Cookie{Name: "livescript_owner", Value: value, Path: "/api/", HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: strings.HasPrefix(s.origin, "https://"), MaxAge: age}
-}
-
-func (s *server) owner(r *http.Request) string {
-	c, err := r.Cookie("livescript_owner")
-	if err == nil && time.Now().Before(s.logins[c.Value]) {
-		return c.Value
-	}
-	return ""
-}
-
-func (s *server) logout(w http.ResponseWriter, r *http.Request) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if id := s.owner(r); id != "" {
-		delete(s.logins, id)
-		for key, room := range s.rooms {
-			if room.owner == id {
-				s.remove(key, room)
-			}
-		}
-	}
-	http.SetCookie(w, s.cookie("", -1))
-	w.WriteHeader(204)
 }
 
 func (s *server) remove(id string, room *room) {
@@ -221,40 +173,27 @@ func (s *server) prune(now time.Time) {
 			s.remove(id, room)
 		}
 	}
-	for id, expiry := range s.logins {
-		if !now.Before(expiry) {
-			delete(s.logins, id)
-		}
-	}
 }
 
 func (s *server) create(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	owner := s.owner(r)
-	if owner == "" {
-		reject(w, 401, "Sign in as the owner")
-		return
-	}
 	s.prune(time.Now())
 	if len(s.rooms) >= s.limits.rooms {
 		reject(w, 429, "Session limit reached")
 		return
 	}
-	id, invite := secret(), secret()
+	id, invite, owner := secret(), secret(), secret()
 	expiry := time.Now().Add(s.limits.duration)
 	s.rooms[id] = &room{owner: owner, invite: invite, expires: expiry, viewers: make(map[chan event]context.CancelFunc)}
+	http.SetCookie(w, s.ownerCookie(r, id, owner, int(s.limits.duration/time.Second)))
 	reply(w, 201, map[string]any{"id": id, "invite": invite, "expires": expiry})
 }
 
 func (s *server) owned(w http.ResponseWriter, r *http.Request) *room {
 	room := s.rooms[r.PathValue("id")]
-	owner := s.owner(r)
-	if owner == "" {
-		reject(w, 401, "Sign in as the owner")
-		return nil
-	}
-	if room == nil || room.owner != owner || time.Now().After(room.expires) {
+	owner, err := r.Cookie("livescript_owner")
+	if room == nil || err != nil || room.owner != owner.Value || !time.Now().Before(room.expires) {
 		reject(w, 404, "Session unavailable")
 		return nil
 	}
@@ -286,9 +225,24 @@ func (s *server) end(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if room := s.owned(w, r); room != nil {
-		s.remove(r.PathValue("id"), room)
+		id := r.PathValue("id")
+		s.remove(id, room)
+		http.SetCookie(w, s.ownerCookie(r, id, "", -1))
 		w.WriteHeader(204)
 	}
+}
+
+func englishText(text string) bool {
+	letters, latin := 0, 0
+	for _, char := range text {
+		if unicode.IsLetter(char) {
+			letters++
+			if unicode.In(char, unicode.Latin) {
+				latin++
+			}
+		}
+	}
+	return letters == 0 || latin*100 >= letters*80
 }
 
 func (s *server) transcript(w http.ResponseWriter, r *http.Request) {
@@ -298,6 +252,10 @@ func (s *server) transcript(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(update.ID) == 0 || len(update.ID) > 128 || len(update.After) > 128 || update.After == update.ID || len(update.Text) > 8192 || !utf8.ValidString(update.Text) || update.Revision < 1 {
 		reject(w, 400, "Invalid transcript item")
+		return
+	}
+	if !englishText(update.Text) {
+		reply(w, 200, map[string]int{"viewers": 0})
 		return
 	}
 	s.mu.Lock()
@@ -402,6 +360,58 @@ func (s *server) watch(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func (s *server) correct(w http.ResponseWriter, r *http.Request) {
+	var body struct{ Text string }
+	if !read(w, r, &body) {
+		return
+	}
+	if len(body.Text) == 0 || len(body.Text) > 8192 || !utf8.ValidString(body.Text) {
+		reject(w, 400, "Invalid transcript text")
+		return
+	}
+	s.mu.Lock()
+	room := s.owned(w, r)
+	s.mu.Unlock()
+	if room == nil {
+		return
+	}
+	if s.correctionKey == "" {
+		reject(w, 503, "English correction is not configured")
+		return
+	}
+	prompt := "Correct only clear English speech recognition errors. Preserve meaning, wording, and punctuation. Never translate. Return unchanged if uncertain. Return only corrected text.\n\n" + body.Text
+	payload, _ := json.Marshal(map[string]any{"model": "gpt-4.1-mini", "input": prompt, "max_output_tokens": 2048})
+	req, err := http.NewRequestWithContext(r.Context(), "POST", "https://api.openai.com/v1/responses", bytes.NewReader(payload))
+	if err != nil {
+		reject(w, 502, "Could not correct transcript")
+		return
+	}
+	req.Header.Set("Authorization", "Bearer "+s.correctionKey)
+	req.Header.Set("Content-Type", "application/json")
+	response, err := s.client.Do(req)
+	if err != nil {
+		reject(w, 502, "Correction service unavailable")
+		return
+	}
+	defer response.Body.Close()
+	var result struct {
+		Output []struct{ Content []struct{ Text string } }
+	}
+	if response.StatusCode/100 != 2 || json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(&result) != nil {
+		reject(w, 502, "Correction service rejected the request")
+		return
+	}
+	for _, output := range result.Output {
+		for _, content := range output.Content {
+			if content.Text != "" {
+				reply(w, 200, map[string]string{"text": content.Text})
+				return
+			}
+		}
+	}
+	reject(w, 502, "Correction service returned no text")
+}
+
 func (s *server) token(w http.ResponseWriter, r *http.Request) {
 	var body struct{ Keywords []string }
 	if !read(w, r, &body) {
@@ -441,7 +451,7 @@ func (s *server) token(w http.ResponseWriter, r *http.Request) {
 	configuration := map[string]any{
 		"expires_after": map[string]any{"anchor": "created_at", "seconds": 60},
 		"session": map[string]any{"type": "transcription", "audio": map[string]any{"input": map[string]any{
-			"transcription":  map[string]any{"model": "gpt-live-transcribe", "language": "en", "keywords": body.Keywords},
+			"transcription":  map[string]any{"model": "gpt-live-transcribe", "language": "en", "delay": "low", "keywords": body.Keywords},
 			"turn_detection": nil,
 		}}},
 	}
@@ -498,10 +508,12 @@ func newServer() *server {
 			viewers:  configuredInt("LIVESCRIPT_MAX_VIEWERS", 64, 128),
 			daily:    configuredInt("LIVESCRIPT_DAILY_TOKENS", 20, 1000),
 		},
-		handshakes: make(chan struct{}, 64),
-		password:   os.Getenv("LIVESCRIPT_OWNER_PASSWORD"), key: os.Getenv("OPENAI_API_KEY"),
-		origin: os.Getenv("LIVESCRIPT_ORIGIN"), rooms: make(map[string]*room), logins: make(map[string]time.Time),
-		client: &http.Client{Timeout: 12 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+		handshakes:    make(chan struct{}, 64),
+		key:           os.Getenv("OPENAI_API_KEY"),
+		correctionKey: os.Getenv("OPENAI_API_KEY"),
+		origin:        os.Getenv("LIVESCRIPT_ORIGIN"),
+		rooms:         make(map[string]*room),
+		client:        &http.Client{Timeout: 12 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 }
 
 func main() {
